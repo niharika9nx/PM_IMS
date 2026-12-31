@@ -1,11 +1,16 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Menu, Plus, Search, X } from 'lucide-react';
+import { LogOut, Menu, Plus, Search, X } from 'lucide-react';
 import { BranchManagerDashboard } from '../../components/branch/BranchManagerDashboard';
 import { Toast } from '../../components/common/Toast';
 import { TableSkeleton } from '../../components/common/ViewSkeleton';
+import { BusinessReportsView, DailyEntriesView, DocumentsView, ProductsStockView } from '../../components/common/BusinessDataViews';
+import { AccountsView } from '../../components/common/BranchAndAccountsViews';
+import { HomeSummaryView } from '../../components/common/HomeSummaryView';
+import { SalesHistoryView } from '../../components/common/SalesHistoryView';
 import { InvoiceDetailModal, RecordSaleModal } from '../../components/modals/ActionModals';
 import { useIMSStore } from '../../hooks/useIMSStore';
 import { BranchPage, Transaction } from '../../types/ims';
+import { ApiUser, apiRequest, signOut } from '../../utils/api';
 import { BranchSidebar } from './BranchSidebar';
 
 const loadBranchSubViews = () => import('../../components/branch/BranchSubViews');
@@ -27,15 +32,21 @@ const VALID_BRANCH_PAGES: readonly BranchPage[] = [
   'dashboard',
   'sales',
   'inventory',
+  'documents',
+  'entries',
   'reports',
+  'workers',
   'profile',
 ];
 
 const BRANCH_PAGE_META: Record<BranchPage, { title: string; subtitle: string }> = {
   dashboard: { title: '', subtitle: '' },
-  sales: { title: 'Branch Sales', subtitle: 'Transactions, payment split, and invoice receipts' },
-  inventory: { title: 'Branch Inventory', subtitle: 'On-hand quantities, safety minimums, and restocks' },
-  reports: { title: 'Branch Reports', subtitle: 'Cashier breakdown and monthly target attainment' },
+  sales: { title: 'Sales List', subtitle: 'Recorded sales and payment details' },
+  inventory: { title: 'Products & Stock', subtitle: 'Product list, stock warnings and received goods' },
+  documents: { title: 'Business Documents', subtitle: 'Bills, invoices and receipts saved safely' },
+  entries: { title: 'Daily Entries', subtitle: 'Daily sales, purchases, expenses and cash' },
+  reports: { title: 'Branch Reports', subtitle: 'Reports from saved entries and stock records' },
+  workers: { title: 'Workers', subtitle: 'Workers at this branch' },
   profile: { title: 'Manager Profile', subtitle: 'Personal identity, shift preferences, and alert settings' },
 };
 
@@ -51,36 +62,43 @@ function parseBranchPage(pathname: string): { page: BranchPage; canonical: boole
   return { page: 'dashboard', canonical: false };
 }
 
-export function BranchModule() {
+function pageForRole(page: BranchPage, user: ApiUser): BranchPage {
+  return user.role === 'Worker' && (page === 'sales' || page === 'reports') ? 'dashboard' : page;
+}
+
+export function BranchModule({ user }: { user: ApiUser }) {
   const store = useIMSStore();
   const { state } = store;
 
-  const [activePage, setActivePage] = useState<BranchPage>(() => parseBranchPage(window.location.pathname).page);
+  const [activePage, setActivePage] = useState<BranchPage>(() => pageForRole(parseBranchPage(window.location.pathname).page, user));
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [recordSaleOpen, setRecordSaleOpen] = useState(false);
   const [selectedInvoiceId, setSelectedInvoiceId] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [databaseBranch, setDatabaseBranch] = useState<{ code: string; name: string; manager_name: string; address: string; phone: string; low_stock_count: number } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
   // Sync canonical /bm/<page> URL on mount and browser back/forward
   useEffect(() => {
-    const { page, canonical } = parseBranchPage(window.location.pathname);
-    if (!canonical) {
+    const parsed = parseBranchPage(window.location.pathname);
+    const page = pageForRole(parsed.page, user);
+    if (!parsed.canonical || parsed.page !== page) {
       window.history.replaceState(null, '', `/bm/${page}`);
     }
     setActivePage(page);
 
     const handlePopState = () => {
-      const next = parseBranchPage(window.location.pathname);
-      setActivePage(next.page);
+      const next = pageForRole(parseBranchPage(window.location.pathname).page, user);
+      if (window.location.pathname !== `/bm/${next}`) window.history.replaceState(null, '', `/bm/${next}`);
+      setActivePage(next);
       setSearchQuery('');
       setMobileSearchOpen(false);
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, []);
+  }, [user]);
 
   // Quietly prefetch lazy branch sub-views during idle time
   useEffect(() => {
@@ -105,6 +123,12 @@ export function BranchModule() {
     toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 3200);
   }, []);
 
+  useEffect(() => {
+    apiRequest<Array<{ code: string; name: string; manager_name: string; address: string; phone: string; low_stock_count: number }>>('/api/branches')
+      .then((branches) => setDatabaseBranch(branches[0] || null))
+      .catch((error: unknown) => showToast(error instanceof Error ? error.message : 'Could not load branch details.'));
+  }, [showToast]);
+
   const navigate = useCallback(
     (page: BranchPage) => {
       const target = `/bm/${page}`;
@@ -121,23 +145,11 @@ export function BranchModule() {
   );
 
   const activeBranch = useMemo(
-    () => state.branches.find((b) => b.code === state.activeBranchCode) || state.branches[0],
-    [state.branches, state.activeBranchCode]
-  );
-
-  const branchInventory = useMemo(
-    () => state.inventory.filter((i) => i.branchCode === activeBranch.code),
-    [state.inventory, activeBranch.code]
-  );
-
-  const branchLowStockItems = useMemo(
-    () => branchInventory.filter((i) => i.qty < i.minQty),
-    [branchInventory]
-  );
-
-  const branchTransactions = useMemo(
-    () => state.transactions.filter((t) => t.branchCode === activeBranch.code),
-    [state.transactions, activeBranch.code]
+    () => {
+      const branch = state.branches.find((b) => b.code === (user.branchCode || state.activeBranchCode)) || state.branches[0];
+      return databaseBranch ? { ...branch, code: databaseBranch.code, name: databaseBranch.name, manager: databaseBranch.manager_name, address: databaseBranch.address, phone: databaseBranch.phone } : { ...branch, code: user.branchCode || branch.code };
+    },
+    [state.branches, state.activeBranchCode, user.branchCode, databaseBranch]
   );
 
   const selectedInvoice: Transaction | null = useMemo(
@@ -147,7 +159,7 @@ export function BranchModule() {
 
   const headerTitle =
     activePage === 'dashboard'
-      ? `${activeBranch.name} Dashboard`
+      ? `${activeBranch.name} Home`
       : BRANCH_PAGE_META[activePage].title;
 
   const headerSubtitle =
@@ -157,7 +169,7 @@ export function BranchModule() {
 
   const searchPlaceholder =
     activePage === 'inventory'
-      ? 'Search SKUs or products...'
+      ? 'Search products...'
       : 'Search invoices or cashiers...';
 
   return (
@@ -165,9 +177,12 @@ export function BranchModule() {
       <BranchSidebar
         activePage={activePage}
         activeBranch={activeBranch}
-        branches={state.branches}
-        branchLowStockCount={branchLowStockItems.length}
-        profile={state.branchProfile}
+        branches={[activeBranch]}
+        branchLowStockCount={databaseBranch?.low_stock_count || 0}
+        canManageWorkers={user.role === 'Branch Manager'}
+        canViewSales={user.role !== 'Worker'}
+        canViewReports={user.role !== 'Worker'}
+        profile={{ ...state.branchProfile, name: user.name, email: user.email, initials: user.name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase() || '').join('') }}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
         onNavigate={navigate}
@@ -208,6 +223,7 @@ export function BranchModule() {
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
+              <button type="button" onClick={() => { void signOut().finally(() => window.location.assign('/')); }} aria-label="Sign out" title="Sign out" className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#D2CEC2] bg-[#FAF9F5]"><LogOut className="h-4 w-4" /></button>
               <div className="relative hidden md:flex items-center">
                 <Search className="w-4 h-4 text-[#59564E] absolute left-3.5 pointer-events-none" strokeWidth={1.6} />
                 <input
@@ -267,48 +283,21 @@ export function BranchModule() {
         <main className="flex-1 px-4 sm:px-6 lg:px-8 py-5 sm:py-6 max-w-[1440px] w-full mx-auto">
           <div key={`bm-${activeBranch.code}-${activePage}`} className="animate-view-enter">
             {activePage === 'dashboard' ? (
-              <BranchManagerDashboard
-                branch={activeBranch}
-                lowStockItems={branchLowStockItems}
-                transactions={branchTransactions}
-                branchOrdersBaseline={state.branchOrdersBaseline}
-                searchQuery={searchQuery}
-                onRestock={store.restockItem}
-                onNavigate={navigate}
-                onSelectInvoice={(tx) => setSelectedInvoiceId(tx.id)}
-                onToast={showToast}
-              />
+              <HomeSummaryView user={user} branchCode={activeBranch.code} onNavigate={navigate} />
             ) : (
               <Suspense fallback={<TableSkeleton />}>
                 {activePage === 'sales' && (
-                  <LazyBranchSalesView
-                    branch={activeBranch}
-                    transactions={branchTransactions}
-                    searchQuery={searchQuery}
-                    onRecordSale={() => setRecordSaleOpen(true)}
-                    onSelectInvoice={(tx) => setSelectedInvoiceId(tx.id)}
-                    onToast={showToast}
-                  />
+                  <SalesHistoryView branches={[{ code: user.branchCode || activeBranch.code, name: activeBranch.name }]} activeBranchCode={user.branchCode || activeBranch.code} user={user} onRecordSale={() => setRecordSaleOpen(true)} />
                 )}
                 {activePage === 'inventory' && (
-                  <LazyBranchInventoryView
-                    branch={activeBranch}
-                    items={branchInventory}
-                    searchQuery={searchQuery}
-                    onAdjustQty={store.adjustInventoryQty}
-                    onRestock={store.restockItem}
-                    onAddItem={store.addInventoryItem}
-                    onToast={showToast}
-                  />
+                  <ProductsStockView branches={state.branches} activeBranchCode={user.branchCode || activeBranch.code} user={user} onToast={showToast} />
                 )}
+                {activePage === 'documents' && <DocumentsView branches={state.branches} activeBranchCode={user.branchCode || activeBranch.code} user={user} onToast={showToast} />}
+                {activePage === 'entries' && <DailyEntriesView branches={state.branches} activeBranchCode={user.branchCode || activeBranch.code} user={user} onToast={showToast} />}
                 {activePage === 'reports' && (
-                  <LazyBranchReportsView
-                    branch={activeBranch}
-                    transactions={branchTransactions}
-                    inventory={branchInventory}
-                    onToast={showToast}
-                  />
+                  <BusinessReportsView branches={state.branches} activeBranchCode={user.branchCode || activeBranch.code} user={user} onToast={showToast} />
                 )}
+                {activePage === 'workers' && user.role === 'Branch Manager' && <AccountsView user={user} branches={state.branches} onToast={showToast} />}
                 {activePage === 'profile' && (
                   <LazyBranchProfileView
                     branch={activeBranch}
@@ -326,13 +315,13 @@ export function BranchModule() {
       <RecordSaleModal
         key={`bm-sale-${activeBranch.code}-${recordSaleOpen ? 'open' : 'closed'}`}
         open={recordSaleOpen}
-        branches={state.branches}
-        defaultBranchCode={activeBranch.code}
+        branches={[{ code: user.branchCode || activeBranch.code, name: activeBranch.name }]}
+        defaultBranchCode={user.branchCode || activeBranch.code}
         allowBranchSelect={false}
         onClose={() => setRecordSaleOpen(false)}
-        onSubmit={(payload) => {
-          store.recordSale(payload);
-          showToast(`Recorded $${payload.amount.toFixed(2)} sale at ${payload.branchCode}`);
+        onSubmit={async (payload) => {
+          await apiRequest('/api/entries', { method: 'POST', body: JSON.stringify({ branch_code: payload.branchCode, entry_date: new Date().toISOString().slice(0, 10), entry_type: 'sale', amount: payload.amount, payment_method: payload.payment, notes: `Sale entered by ${payload.cashier}`, items: [{ product_id: payload.productId, quantity: payload.items }] }) });
+          showToast(`Sale saved. Stock has been updated.`);
         }}
       />
 

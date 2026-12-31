@@ -31,6 +31,8 @@ const HEALTH_BADGE: Record<Branch['health'], string> = {
   'Low Stock': 'bg-[#FFE1CC] text-[#4A1E04]',
   Critical: 'bg-[#111111] text-[#F5EF00]',
 };
+const branchStatus = (branch: Branch) =>
+  branch.health === 'Critical' ? 'Urgent' : branch.health === 'Low Stock' ? 'Needs Attention' : 'Good';
 
 const ACTIVITY_ICON: Record<ActivityEvent['type'], { Icon: typeof AlertTriangle; tone: string }> = {
   warning: { Icon: AlertTriangle, tone: 'bg-[#FF914D] text-[#111111]' },
@@ -374,7 +376,7 @@ export function MasterAdminDashboard({
                 Branch Operations Overview
               </h2>
               <p className="font-body text-[13px] text-[#59564E] mt-0.5">
-                Revenue, assigned managers, and live stock health
+                Money earned, branch managers, and product stock
               </p>
             </div>
             <select
@@ -411,7 +413,7 @@ export function MasterAdminDashboard({
                     Sales
                   </th>
                   <th className="px-6 py-3.5 font-mono text-[11px] font-medium uppercase tracking-wider text-[#6D6A61]">
-                    Health
+                    Branch Status
                   </th>
                   <th className="px-6 py-3.5 font-mono text-[11px] font-medium uppercase tracking-wider text-[#6D6A61] text-right">
                     Action
@@ -450,8 +452,9 @@ export function MasterAdminDashboard({
                         <span
                           className={`inline-flex items-center px-2.5 py-1 rounded-full font-body text-[11px] font-semibold ${HEALTH_BADGE[b.health]}`}
                         >
-                          {b.health}
+                          {branchStatus(b)}
                         </span>
+                        {b.lowStockCount > 0 && branchStatus(b) !== 'Good' && <small className="block mt-1 text-[#59564E]">{b.lowStockCount} products need more stock</small>}
                       </td>
                       <td className="px-6 py-4 text-right whitespace-nowrap">
                         <button

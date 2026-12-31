@@ -1,6 +1,7 @@
 import {
   BarChart3,
   Building2,
+  FileText,
   LayoutDashboard,
   Package,
   ReceiptText,
@@ -41,17 +42,19 @@ export function AdminSidebar({
     badge?: number;
     badgeStyle?: 'muted' | 'warning';
   }[] = [
-    { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { id: 'dashboard', label: 'Home', icon: LayoutDashboard },
     { id: 'branches', label: 'Branches', icon: Store, badge: branchCount, badgeStyle: 'muted' },
-    { id: 'staff', label: 'Staff', icon: Users, badge: staffTotal, badgeStyle: 'muted' },
+    { id: 'staff', label: 'Workers', icon: Users, badge: staffTotal, badgeStyle: 'muted' },
     { id: 'sales', label: 'Sales', icon: ReceiptText },
     {
       id: 'inventory',
-      label: 'Inventory',
+      label: 'Products & Stock',
       icon: Package,
       badge: networkLowStockCount,
       badgeStyle: 'warning',
     },
+    { id: 'documents', label: 'Documents', icon: FileText },
+    { id: 'entries', label: 'Daily Entries', icon: ReceiptText },
     { id: 'reports', label: 'Reports', icon: BarChart3 },
     { id: 'settings', label: 'Settings', icon: Settings },
   ];

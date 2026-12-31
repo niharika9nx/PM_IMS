@@ -25,6 +25,8 @@ const HEALTH_BADGE: Record<Branch['health'], string> = {
   'Low Stock': 'bg-[#FFE1CC] text-[#4A1E04]',
   Critical: 'bg-[#111111] text-[#F5EF00]',
 };
+const branchStatus = (branch: Branch) =>
+  branch.health === 'Critical' ? 'Urgent' : branch.health === 'Low Stock' ? 'Needs Attention' : 'Good';
 
 const INPUT_CLASS =
   'px-4 py-2.5 rounded-2xl border border-[#D2CEC2] bg-[#F2F0E7] font-body text-[14px] text-[#111111] focus:border-[#111111] focus:outline-none';
@@ -56,7 +58,7 @@ export function AdminBranchesView({
     const q = searchQuery.trim().toLowerCase();
     return branches.filter((b) => {
       const mR = region === 'ALL' || b.region === region;
-      const mH = health === 'ALL' || b.health === health;
+      const mH = health === 'ALL' || branchStatus(b) === health;
       const mQ =
         !q ||
         b.name.toLowerCase().includes(q) ||
@@ -69,7 +71,7 @@ export function AdminBranchesView({
   const exportBranches = () => {
     downloadCsv(
       'vanguard-branches.csv',
-      ['Code', 'Branch Name', 'Region', 'Manager', 'Staff', 'Monthly Sales', 'Target', 'Stock Units', 'Health'],
+      ['Code', 'Branch Name', 'Region', 'Manager', 'Workers', 'Money Earned', 'Target', 'Stock Units', 'Branch Status'],
       filtered.map((b) => [
         b.code,
         b.name,
@@ -79,7 +81,7 @@ export function AdminBranchesView({
         b.monthlySales,
         b.monthlyTarget,
         b.stockUnits,
-        b.health,
+        branchStatus(b),
       ])
     );
     onToast(`Exported ${filtered.length} branches to CSV`);
@@ -104,11 +106,11 @@ export function AdminBranchesView({
             <option value="East">East</option>
             <option value="South">South</option>
           </select>
-          <select value={health} onChange={(e) => setHealth(e.target.value)} aria-label="Filter branches by health" className={SELECT_PILL}>
+          <select value={health} onChange={(e) => setHealth(e.target.value)} aria-label="Filter branches by status" className={SELECT_PILL}>
             <option value="ALL">All Statuses</option>
-            <option value="Optimal">Optimal</option>
-            <option value="Low Stock">Low Stock</option>
-            <option value="Critical">Critical</option>
+            <option value="Good">Good</option>
+            <option value="Needs Attention">Needs Attention</option>
+            <option value="Urgent">Urgent</option>
           </select>
           <button type="button" onClick={exportBranches} className={BTN_SECONDARY}>
             <Download className="w-4 h-4" strokeWidth={1.6} />
@@ -132,7 +134,7 @@ export function AdminBranchesView({
               <th className="px-6 py-3.5 font-mono text-[11px] uppercase tracking-wider text-[#6D6A61] text-right">Staff</th>
               <th className="px-6 py-3.5 font-mono text-[11px] uppercase tracking-wider text-[#6D6A61] text-right">Stock</th>
               <th className="px-6 py-3.5 font-mono text-[11px] uppercase tracking-wider text-[#6D6A61] text-right">Sales</th>
-              <th className="px-6 py-3.5 font-mono text-[11px] uppercase tracking-wider text-[#6D6A61]">Health</th>
+              <th className="px-6 py-3.5 font-mono text-[11px] uppercase tracking-wider text-[#6D6A61]">Branch Status</th>
               <th className="px-6 py-3.5 font-mono text-[11px] uppercase tracking-wider text-[#6D6A61] text-right">Action</th>
             </tr>
           </thead>
@@ -151,8 +153,9 @@ export function AdminBranchesView({
                 <td className="px-6 py-4 text-right tabular-nums font-mono text-[13px] font-semibold">${Math.round(b.monthlySales).toLocaleString()}</td>
                 <td className="px-6 py-4 whitespace-nowrap">
                   <span className={`inline-flex px-2.5 py-1 rounded-full font-body text-[11px] font-semibold ${HEALTH_BADGE[b.health]}`}>
-                    {b.health}
+                    {branchStatus(b)}
                   </span>
+                  {b.lowStockCount > 0 && branchStatus(b) !== 'Good' && <small className="block mt-1 text-[#59564E]">{b.lowStockCount} product{b.lowStockCount === 1 ? '' : 's'} need more stock</small>}
                 </td>
                 <td className="px-6 py-4 text-right whitespace-nowrap">
                   <button

@@ -14,10 +14,12 @@ export type AdminPage =
   | 'staff'
   | 'sales'
   | 'inventory'
+  | 'documents'
+  | 'entries'
   | 'reports'
   | 'settings';
 
-export type BranchPage = 'dashboard' | 'sales' | 'inventory' | 'reports' | 'profile';
+export type BranchPage = 'dashboard' | 'sales' | 'inventory' | 'documents' | 'entries' | 'reports' | 'workers' | 'profile';
 
 export interface Branch {
   code: string;

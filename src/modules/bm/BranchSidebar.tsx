@@ -1,10 +1,12 @@
 import {
   BarChart3,
+  FileText,
   LayoutDashboard,
   Package,
   ReceiptText,
   Store,
   UserCircle,
+  Users,
   X,
 } from 'lucide-react';
 import { Branch, BranchPage, UserProfile } from '../../types/ims';
@@ -14,6 +16,9 @@ interface BranchSidebarProps {
   activeBranch: Branch;
   branches: Branch[];
   branchLowStockCount: number;
+  canManageWorkers?: boolean;
+  canViewSales?: boolean;
+  canViewReports?: boolean;
   profile: UserProfile;
   mobileOpen: boolean;
   onCloseMobile: () => void;
@@ -27,6 +32,9 @@ export function BranchSidebar({
   activeBranch,
   branches,
   branchLowStockCount,
+  canManageWorkers = false,
+  canViewSales = true,
+  canViewReports = true,
   profile,
   mobileOpen,
   onCloseMobile,
@@ -40,10 +48,13 @@ export function BranchSidebar({
     icon: typeof LayoutDashboard;
     badge?: number;
   }[] = [
-    { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-    { id: 'sales', label: 'Sales', icon: ReceiptText },
-    { id: 'inventory', label: 'Inventory', icon: Package, badge: branchLowStockCount },
-    { id: 'reports', label: 'Reports', icon: BarChart3 },
+    { id: 'dashboard', label: 'Home', icon: LayoutDashboard },
+    ...(canViewSales ? [{ id: 'sales' as const, label: 'Sales', icon: ReceiptText }] : []),
+    { id: 'inventory', label: 'Products & Stock', icon: Package, badge: branchLowStockCount },
+    { id: 'documents', label: 'Documents', icon: FileText },
+    { id: 'entries', label: 'Daily Entries', icon: ReceiptText },
+    ...(canViewReports ? [{ id: 'reports' as const, label: 'Reports', icon: BarChart3 }] : []),
+    ...(canManageWorkers ? [{ id: 'workers' as const, label: 'Workers', icon: Users }] : []),
     { id: 'profile', label: 'Profile', icon: UserCircle },
   ];
 

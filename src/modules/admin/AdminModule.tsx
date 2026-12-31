@@ -1,7 +1,11 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Bell, Menu, Plus, Search, X } from 'lucide-react';
-import { MasterAdminDashboard } from '../../components/admin/MasterAdminDashboard';
+import { Bell, LogOut, Menu, Plus, Search, X } from 'lucide-react';
 import { Toast } from '../../components/common/Toast';
+import { BusinessReportsView, DailyEntriesView, DocumentsView, ProductsStockView } from '../../components/common/BusinessDataViews';
+import { AccountsView, BranchRecordsView } from '../../components/common/BranchAndAccountsViews';
+import { HomeSummaryView } from '../../components/common/HomeSummaryView';
+import { SalesHistoryView } from '../../components/common/SalesHistoryView';
+import { BusinessSettingsView } from '../../components/common/BusinessSettingsView';
 import { TableSkeleton } from '../../components/common/ViewSkeleton';
 import {
   AddBranchModal,
@@ -12,6 +16,7 @@ import {
 } from '../../components/modals/ActionModals';
 import { useIMSStore } from '../../hooks/useIMSStore';
 import { AdminPage, Transaction } from '../../types/ims';
+import { ApiUser, apiRequest, signOut } from '../../utils/api';
 import { AdminSidebar } from './AdminSidebar';
 
 const loadAdminSubViews = () => import('../../components/admin/AdminSubViews');
@@ -31,9 +36,6 @@ const LazyAdminInventoryView = lazy(() =>
 const LazyAdminReportsView = lazy(() =>
   loadAdminSubViews().then((m) => ({ default: m.AdminReportsView }))
 );
-const LazyAdminSettingsView = lazy(() =>
-  loadAdminSubViews().then((m) => ({ default: m.AdminSettingsView }))
-);
 
 const VALID_ADMIN_PAGES: readonly AdminPage[] = [
   'dashboard',
@@ -41,17 +43,21 @@ const VALID_ADMIN_PAGES: readonly AdminPage[] = [
   'staff',
   'sales',
   'inventory',
+  'documents',
+  'entries',
   'reports',
   'settings',
 ];
 
 const ADMIN_PAGE_META: Record<AdminPage, { title: string; subtitle?: string }> = {
-  dashboard: { title: 'Master Admin Dashboard' },
-  branches: { title: 'Branches', subtitle: 'Directory, health monitoring, and regional targets' },
-  staff: { title: 'Staff Management', subtitle: 'Roles, shift assignments, and active rosters' },
-  sales: { title: 'Consolidated Sales', subtitle: 'Cross-branch invoice ledger and revenue totals' },
-  inventory: { title: 'Network Inventory', subtitle: 'Stock levels, safety alerts, and inter-branch transfers' },
-  reports: { title: 'Reports & Audit Log', subtitle: 'Regional performance summaries and operational logs' },
+  dashboard: { title: 'Home' },
+  branches: { title: 'Branches', subtitle: 'Branch addresses, managers and business activity' },
+  staff: { title: 'Workers', subtitle: 'Branch managers and worker accounts' },
+  sales: { title: 'Sales List', subtitle: 'Recorded sales from the selected branches and dates' },
+  inventory: { title: 'Products & Stock', subtitle: 'Product list, stock warnings and branch stock transfers' },
+  documents: { title: 'Business Documents', subtitle: 'Bills, invoices and receipts saved safely' },
+  entries: { title: 'Daily Entries', subtitle: 'Daily sales, purchases, expenses and cash' },
+  reports: { title: 'Reports', subtitle: 'Reports from saved entries and stock records' },
   settings: { title: 'System Settings', subtitle: 'Organization defaults, thresholds, and alert policies' },
 };
 
@@ -67,7 +73,7 @@ function parseAdminPage(pathname: string): { page: AdminPage; canonical: boolean
   return { page: 'dashboard', canonical: false };
 }
 
-export function AdminModule() {
+export function AdminModule({ user }: { user: ApiUser }) {
   const store = useIMSStore();
   const { state } = store;
 
@@ -81,6 +87,7 @@ export function AdminModule() {
   const [selectedInvoiceId, setSelectedInvoiceId] = useState<string | null>(null);
   const [inspectedBranchCode, setInspectedBranchCode] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [dbBranches, setDbBranches] = useState<Array<{ code: string; name: string; worker_count?: number; low_stock_count?: number }>>([]);
   const toastTimerRef = useRef<number | null>(null);
   const notifWrapperRef = useRef<HTMLDivElement | null>(null);
 
@@ -127,6 +134,12 @@ export function AdminModule() {
   }, []);
 
   useEffect(() => {
+    apiRequest<Array<{ code: string; name: string; worker_count?: number; low_stock_count?: number }>>('/api/branches')
+      .then(setDbBranches)
+      .catch((error: unknown) => showToast(error instanceof Error ? error.message : 'Could not load branches.'));
+  }, [showToast]);
+
+  useEffect(() => {
     if (!notificationsOpen) return;
     const handleClickOutside = (e: MouseEvent) => {
       if (notifWrapperRef.current && !notifWrapperRef.current.contains(e.target as Node)) {
@@ -161,13 +174,13 @@ export function AdminModule() {
   );
 
   const totalStaffCount = useMemo(
-    () => state.branches.reduce((sum, b) => sum + b.staffCount, 0),
-    [state.branches]
+    () => dbBranches.reduce((sum, b) => sum + (b.worker_count || 0), 0),
+    [dbBranches]
   );
 
   const networkLowStockCount = useMemo(
-    () => state.branches.reduce((sum, b) => sum + b.lowStockCount, 0),
-    [state.branches]
+    () => dbBranches.reduce((sum, b) => sum + (b.low_stock_count || 0), 0),
+    [dbBranches]
   );
 
   const unreadNotificationsCount = useMemo(
@@ -196,36 +209,36 @@ export function AdminModule() {
   );
 
   const suggestedBranchCode = useMemo(() => {
-    const nums = state.branches
+    const nums = dbBranches
       .map((b) => Number(b.code.replace(/\D/g, '')))
       .filter((n) => !Number.isNaN(n));
     const next = (nums.length ? Math.max(...nums) : 18) + 1;
     return `BR-${String(next).padStart(3, '0')}`;
-  }, [state.branches]);
+  }, [dbBranches]);
 
   const headerTitle = ADMIN_PAGE_META[activePage].title;
   const headerSubtitle =
     activePage === 'dashboard'
-      ? `Consolidated operations across ${state.branches.length} active branches · Updated Dec 30, 2026`
+      ? `Live totals from ${dbBranches.length} saved branches`
       : ADMIN_PAGE_META[activePage].subtitle;
 
   const searchPlaceholder =
     activePage === 'sales'
       ? 'Search invoices or cashiers...'
       : activePage === 'staff'
-      ? 'Search staff or roles...'
+      ? 'Search workers or roles...'
       : activePage === 'inventory'
-      ? 'Search SKUs or branches...'
+      ? 'Search product codes or branches...'
       : 'Search branches or managers...';
 
   return (
     <div className="min-h-screen flex flex-col lg:flex-row bg-[#F2F0E7] text-[#111111] overflow-x-clip">
       <AdminSidebar
         activePage={activePage}
-        branchCount={state.branches.length}
+        branchCount={dbBranches.length}
         staffTotal={totalStaffCount}
         networkLowStockCount={networkLowStockCount}
-        profile={state.adminProfile}
+        profile={{ ...state.adminProfile, name: user.name, email: user.email, initials: user.name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase() || '').join('') }}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
         onNavigate={navigate}
@@ -257,6 +270,7 @@ export function AdminModule() {
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
+              <button type="button" onClick={() => { void signOut().finally(() => window.location.assign('/')); }} aria-label="Sign out" title="Sign out" className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#D2CEC2] bg-[#FAF9F5]"><LogOut className="h-4 w-4" /></button>
               <div className="relative hidden md:flex items-center">
                 <Search className="w-4 h-4 text-[#59564E] absolute left-3.5 pointer-events-none" strokeWidth={1.6} />
                 <input
@@ -340,74 +354,26 @@ export function AdminModule() {
         <main className="flex-1 px-4 sm:px-6 lg:px-8 py-5 sm:py-6 max-w-[1440px] w-full mx-auto">
           <div key={`admin-${activePage}`} className="animate-view-enter">
             {activePage === 'dashboard' ? (
-              <MasterAdminDashboard
-                branches={state.branches}
-                activities={state.activities}
-                searchQuery={searchQuery}
-                totalOrdersBaseline={state.totalOrdersBaseline}
-                totalStaffCount={totalStaffCount}
-                totalLowStockAlerts={networkLowStockCount}
-                onInspectBranch={(code) => setInspectedBranchCode(code)}
-                onNavigate={navigate}
-              />
+              <HomeSummaryView user={user} branchCode={state.activeBranchCode} onNavigate={navigate} />
             ) : (
               <Suspense fallback={<TableSkeleton />}>
                 {activePage === 'branches' && (
-                  <LazyAdminBranchesView
-                    branches={state.branches}
-                    searchQuery={searchQuery}
-                    onAddBranch={() => setAddBranchOpen(true)}
-                    onInspectBranch={(code) => setInspectedBranchCode(code)}
-                    onToast={showToast}
-                  />
+                  <BranchRecordsView onAddBranch={() => setAddBranchOpen(true)} onToast={showToast} />
                 )}
                 {activePage === 'staff' && (
-                  <LazyAdminStaffView
-                    staff={state.staff}
-                    branches={state.branches}
-                    totalStaffCount={totalStaffCount}
-                    searchQuery={searchQuery}
-                    onAddStaff={store.addStaffMember}
-                    onUpdateStaff={store.updateStaffMember}
-                    onToast={showToast}
-                  />
+                  <AccountsView user={user} branches={dbBranches} onToast={showToast} />
                 )}
                 {activePage === 'sales' && (
-                  <LazyAdminSalesView
-                    transactions={state.transactions}
-                    branches={state.branches}
-                    searchQuery={searchQuery}
-                    onSelectInvoice={(tx) => setSelectedInvoiceId(tx.id)}
-                    onRecordSale={() => setRecordSaleOpen(true)}
-                    onToast={showToast}
-                  />
+                  <SalesHistoryView branches={dbBranches} activeBranchCode={state.activeBranchCode} user={user} onRecordSale={() => setRecordSaleOpen(true)} />
                 )}
-                {activePage === 'inventory' && (
-                  <LazyAdminInventoryView
-                    inventory={state.inventory}
-                    transfers={state.transfers}
-                    branches={state.branches}
-                    searchQuery={searchQuery}
-                    onRestock={store.restockItem}
-                    onApproveTransfer={store.approveTransfer}
-                    onCreateTransfer={store.createTransfer}
-                    onToast={showToast}
-                  />
-                )}
+                {activePage === 'inventory' && <ProductsStockView branches={dbBranches} activeBranchCode={state.activeBranchCode} user={user} onToast={showToast} />}
+                {activePage === 'documents' && <DocumentsView branches={dbBranches} activeBranchCode={state.activeBranchCode} user={user} onToast={showToast} />}
+                {activePage === 'entries' && <DailyEntriesView branches={dbBranches} activeBranchCode={state.activeBranchCode} user={user} onToast={showToast} />}
                 {activePage === 'reports' && (
-                  <LazyAdminReportsView
-                    branches={state.branches}
-                    activities={state.activities}
-                    onToast={showToast}
-                  />
+                  <BusinessReportsView branches={dbBranches} activeBranchCode={state.activeBranchCode} user={user} onToast={showToast} />
                 )}
                 {activePage === 'settings' && (
-                  <LazyAdminSettingsView
-                    settings={state.settings}
-                    onSaveSettings={store.updateSettings}
-                    onResetDemoData={store.resetDemoData}
-                    onToast={showToast}
-                  />
+                  <BusinessSettingsView onToast={showToast} />
                 )}
               </Suspense>
             )}
@@ -420,22 +386,27 @@ export function AdminModule() {
         open={addBranchOpen}
         suggestedCode={suggestedBranchCode}
         onClose={() => setAddBranchOpen(false)}
-        onSubmit={(payload) => {
-          store.addBranch(payload);
-          showToast(`Branch ${payload.name} (${payload.code}) created`);
+        onSubmit={async (payload) => {
+          try {
+            await apiRequest('/api/branches', { method: 'POST', body: JSON.stringify({ code: payload.code, name: payload.name, address: payload.address, manager_name: payload.manager, phone: payload.phone }) });
+            setDbBranches((previous) => [{ code: payload.code, name: payload.name, worker_count: 0, low_stock_count: 0 }, ...previous]);
+            showToast(`Branch ${payload.name} created`);
+          } catch (error) {
+            showToast(error instanceof Error ? error.message : 'Could not save the branch.');
+          }
         }}
       />
 
       <RecordSaleModal
         key={`admin-sale-${recordSaleOpen ? 'open' : 'closed'}`}
         open={recordSaleOpen}
-        branches={state.branches}
-        defaultBranchCode={state.branches[0]?.code || 'BR-001'}
+        branches={dbBranches}
+        defaultBranchCode={dbBranches[0]?.code || ''}
         allowBranchSelect
         onClose={() => setRecordSaleOpen(false)}
-        onSubmit={(payload) => {
-          store.recordSale(payload);
-          showToast(`Recorded $${payload.amount.toFixed(2)} sale at ${payload.branchCode}`);
+        onSubmit={async (payload) => {
+          await apiRequest('/api/entries', { method: 'POST', body: JSON.stringify({ branch_code: payload.branchCode, entry_date: new Date().toISOString().slice(0, 10), entry_type: 'sale', amount: payload.amount, payment_method: payload.payment, notes: `Sale entered by ${payload.cashier}`, items: [{ product_id: payload.productId, quantity: payload.items }] }) });
+          showToast(`Sale saved at ${payload.branchCode}. Stock has been updated.`);
         }}
       />
 

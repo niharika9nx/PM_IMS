@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Info, MapPin, Phone, Plus, RotateCcw, User } from 'lucide-react';
 import { Branch, InventoryItem, NotificationItem, PaymentMethod, Region, Transaction } from '../../types/ims';
 import { Modal } from '../common/Modal';
+import { apiRequest } from '../../utils/api';
 
 const INPUT_CLASS =
   'w-full px-4 py-2.5 rounded-2xl border border-[#D2CEC2] bg-[#F2F0E7] font-body text-[14px] text-[#111111] focus:border-[#111111] focus:outline-none';
@@ -19,17 +20,19 @@ export function AddBranchModal({
   open: boolean;
   suggestedCode: string;
   onClose: () => void;
-  onSubmit: (payload: { name: string; code: string; region: Region; manager: string }) => void;
+  onSubmit: (payload: { name: string; code: string; region: Region; manager: string; address: string; phone: string }) => void;
 }) {
   const [name, setName] = useState('');
   const [code, setCode] = useState(suggestedCode);
   const [region, setRegion] = useState<Region>('West');
   const [manager, setManager] = useState('');
+  const [address, setAddress] = useState('');
+  const [phone, setPhone] = useState('');
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !code.trim() || !manager.trim()) return;
-    onSubmit({ name, code, region, manager });
+    onSubmit({ name, code, region, manager, address, phone });
     setName('');
     setManager('');
     onClose();
@@ -61,6 +64,14 @@ export function AddBranchModal({
           <span className="font-body text-[12.5px] font-medium">Assigned Branch Manager</span>
           <input type="text" required value={manager} onChange={(e) => setManager(e.target.value)} placeholder="e.g., Jordan Patel" className={INPUT_CLASS} />
         </label>
+        <label className="flex flex-col gap-1.5">
+          <span className="font-body text-[12.5px] font-medium">Branch Address</span>
+          <input type="text" required value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Street, city and postal code" className={INPUT_CLASS} />
+        </label>
+        <label className="flex flex-col gap-1.5">
+          <span className="font-body text-[12.5px] font-medium">Contact Number</span>
+          <input type="tel" required value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+1 (555) 000-0000" className={INPUT_CLASS} />
+        </label>
         <footer className="flex items-center justify-end gap-2 pt-4 border-t border-[#E6E3D9]">
           <button type="button" onClick={onClose} className={BTN_SECONDARY}>Cancel</button>
           <button type="submit" className={BTN_PRIMARY}>Create Branch</button>
@@ -79,7 +90,7 @@ export function RecordSaleModal({
   onSubmit,
 }: {
   open: boolean;
-  branches: Branch[];
+  branches: Array<Pick<Branch, 'code' | 'name'>>;
   defaultBranchCode: string;
   allowBranchSelect?: boolean;
   onClose: () => void;
@@ -89,27 +100,36 @@ export function RecordSaleModal({
     items: number;
     amount: number;
     payment: PaymentMethod;
+    productId: string;
   }) => void;
 }) {
   const [branchCode, setBranchCode] = useState(defaultBranchCode);
   const [cashier, setCashier] = useState('Sarah Chen');
-  const [items, setItems] = useState(3);
+  const [items, setItems] = useState(1);
   const [amount, setAmount] = useState('420.00');
   const [payment, setPayment] = useState<PaymentMethod>('Card');
+  const [products, setProducts] = useState<Array<{ id: string; name: string; code: string; quantity: number; unit: string; selling_price: number; active: number }>>([]);
+  const [productId, setProductId] = useState('');
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  useEffect(() => {
+    if (!open) return;
+    apiRequest<typeof products>(`/api/products?branch=${encodeURIComponent(allowBranchSelect ? branchCode : defaultBranchCode)}`)
+      .then((list) => { const available = list.filter((p) => p.active && p.quantity > 0); setProducts(available); setProductId(available[0]?.id || ''); })
+      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : 'Could not load products.'));
+  }, [open, branchCode, defaultBranchCode, allowBranchSelect]);
+
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const numericAmount = Number(amount);
-    if (!cashier.trim() || items < 1 || !numericAmount || numericAmount <= 0) return;
-    onSubmit({
-      branchCode: allowBranchSelect ? branchCode : defaultBranchCode,
-      cashier,
-      items,
-      amount: numericAmount,
-      payment,
-    });
-    setAmount('');
-    onClose();
+    if (!cashier.trim() || items < 1 || !productId || !numericAmount || numericAmount <= 0) { setError('Choose a product and enter a valid amount and quantity.'); return; }
+    setSaving(true); setError('');
+    try {
+      await onSubmit({ branchCode: allowBranchSelect ? branchCode : defaultBranchCode, cashier, items, amount: numericAmount, payment, productId });
+      setAmount(''); onClose();
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not save this sale.'); }
+    finally { setSaving(false); }
   };
 
   return (
@@ -131,9 +151,16 @@ export function RecordSaleModal({
           <span className="font-body text-[12.5px] font-medium">Cashier</span>
           <input type="text" required value={cashier} onChange={(e) => setCashier(e.target.value)} className={INPUT_CLASS} />
         </label>
+        <label className="flex flex-col gap-1.5">
+          <span className="font-body text-[12.5px] font-medium">Product</span>
+          <select required value={productId} onChange={(e) => setProductId(e.target.value)} className={INPUT_CLASS}>
+            <option value="">Choose a product with stock</option>
+            {products.map((product) => <option key={product.id} value={product.id}>{product.name} · {product.quantity} {product.unit} · ${product.selling_price.toFixed(2)}</option>)}
+          </select>
+        </label>
         <div className="grid grid-cols-2 gap-3">
           <label className="flex flex-col gap-1.5">
-            <span className="font-body text-[12.5px] font-medium">Items</span>
+            <span className="font-body text-[12.5px] font-medium">Quantity</span>
             <input type="number" min={1} required value={items} onChange={(e) => setItems(Number(e.target.value))} className={`${INPUT_CLASS} tabular-nums`} />
           </label>
           <label className="flex flex-col gap-1.5">
@@ -149,9 +176,10 @@ export function RecordSaleModal({
             <option value="Cash">Cash</option>
           </select>
         </label>
+        {error && <p role="alert" className="rounded-xl bg-[#FFD8D4] px-4 py-3 text-sm text-[#630C0C]">{error}</p>}
         <footer className="flex items-center justify-end gap-2 pt-4 border-t border-[#E6E3D9]">
           <button type="button" onClick={onClose} className={BTN_SECONDARY}>Cancel</button>
-          <button type="submit" className={BTN_PRIMARY}>Save Transaction</button>
+          <button type="submit" disabled={saving || products.length === 0} className={BTN_PRIMARY}>{saving ? 'Saving…' : 'Save sale'}</button>
         </footer>
       </form>
     </Modal>
@@ -364,9 +392,10 @@ export function BranchDetailModal({
             </span>
           </div>
           <span className={`px-2.5 py-1 rounded-full font-body text-[11px] font-semibold ${healthBadge}`}>
-            {branch.health}
+            Branch Status: {branch.health === 'Critical' ? 'Urgent' : branch.health === 'Low Stock' ? 'Needs Attention' : 'Good'}
           </span>
         </div>
+        {lowStock.length > 0 && <p className="-mt-3 text-sm text-[#59564E]">Needs attention because {lowStock.length} product{lowStock.length === 1 ? ' is' : 's are'} below the stock level.</p>}
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <div className="rounded-2xl bg-[#111111] text-[#F2F0E7] p-3.5">
