@@ -1,6 +1,6 @@
 {
-  "name": "Vanguard IMS",
-  "description": "Multi-branch inventory management, consolidated sales analytics, and branch operations dashboard.",
+  "name": "PM IMS",
+  "description": "Multi-branch inventory management, sales analytics, and branch operations dashboard.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
